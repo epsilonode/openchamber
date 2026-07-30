@@ -1,6 +1,6 @@
 import net from 'node:net';
 
-import { spawnManaged, spawnOnce } from '../SpawnUtils.js';
+import { killByListeningPort, spawnManaged } from '../SpawnUtils.js';
 import { IS_WIN } from '../platform.js';
 
 export const createOpenCodeLifecycleRuntime = (deps) => {
@@ -27,22 +27,7 @@ export const createOpenCodeLifecycleRuntime = (deps) => {
   } = deps;
 
   const killProcessOnPort = async (port) => {
-    if (!port || IS_WIN) return;
-    try {
-      const result = await spawnOnce('lsof', ['-ti', `:${port}`], { timeout: 5000 });
-      const output = result.stdout || '';
-      const myPid = process.pid;
-      for (const pidStr of output.split(/\s+/)) {
-        const pid = parseInt(pidStr.trim(), 10);
-        if (pid && pid !== myPid) {
-          try {
-            await spawnOnce('kill', ['-9', String(pid)], { timeout: 2000 });
-          } catch {
-          }
-        }
-      }
-    } catch {
-    }
+    await killByListeningPort(port, { force: true, tree: true });
   };
 
   const waitForPortRelease = (port, timeoutMs, hostname = env.ENV_CONFIGURED_OPENCODE_HOSTNAME) => {

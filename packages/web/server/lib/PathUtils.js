@@ -78,6 +78,28 @@ export const toNativePath = (value) => {
 
 export const toDisplayPath = (value) => toNativePath(value);
 
+export const resolveHomeDirPath = (value) => {
+  if (typeof value !== 'string') {
+    return value;
+  }
+
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+
+  return IS_WIN ? toNativePath(canonicalPath(trimmed)) : trimmed;
+};
+
+export const resolveOpenChamberDataDir = (value, homeDir, pathModule = path) => {
+  if (typeof value === 'string' && value.trim()) {
+    return pathModule.resolve(toNativePath(canonicalPath(value.trim())));
+  }
+
+  const resolvedHome = resolveHomeDirPath(homeDir);
+  return pathModule.join(resolvedHome, '.config', 'openchamber');
+};
+
 export const pathsEqual = (left, right) => {
   const a = canonicalPath(left);
   const b = canonicalPath(right);

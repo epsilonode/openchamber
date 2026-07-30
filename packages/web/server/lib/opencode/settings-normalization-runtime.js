@@ -1,4 +1,4 @@
-import { canonicalPath } from '../PathUtils.js';
+import { canonicalPath, resolveHomeDirPath } from '../PathUtils.js';
 
 export const createSettingsNormalizationRuntime = (dependencies) => {
   const {
@@ -12,6 +12,7 @@ export const createSettingsNormalizationRuntime = (dependencies) => {
     tunnelSessionTtlMinMs,
     tunnelSessionTtlMaxMs,
   } = dependencies;
+  const resolvedHomeDir = resolveHomeDirPath(os.homedir());
 
   const normalizeDirectoryPath = (value) => {
     if (typeof value !== 'string') {
@@ -24,11 +25,11 @@ export const createSettingsNormalizationRuntime = (dependencies) => {
     }
 
     if (trimmed === '~') {
-      return os.homedir();
+      return resolvedHomeDir;
     }
 
     if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
-      return path.join(os.homedir(), trimmed.slice(2));
+      return path.join(resolvedHomeDir, trimmed.slice(2));
     }
 
     return trimmed;

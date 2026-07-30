@@ -1,3 +1,7 @@
+import net from 'node:net';
+
+import { IS_WIN } from '../platform.js';
+
 export const createServerStartupRuntime = (dependencies) => {
   const {
     process,
@@ -16,26 +20,59 @@ export const createServerStartupRuntime = (dependencies) => {
     TUNNEL_MODE_MANAGED_REMOTE,
   } = dependencies;
 
-  const resolveBindHost = (host) =>
-    host
-    || (typeof process.env.OPENCHAMBER_HOST === 'string' && process.env.OPENCHAMBER_HOST.trim().length > 0
-      ? process.env.OPENCHAMBER_HOST.trim()
-      : '127.0.0.1');
+  const waitForPortRelease = (port, timeoutMs, hostname = '127.0.0.1') => {
+    if (!port) {
+      return Promise.resolve(true);
+    }
 
-  const startListeningAndMaybeTunnel = async ({
-    port,
-    bindHost,
-    startupTunnelRequest,
-    onTunnelReady,
-  }) => {
+    const probeHost = !hostname || hostname === '0.0.0.0' || hostname === '::' || hostname === '[::]'
+      ? '127.0.0.1'
+      : hostname;
+    const deadline = Date.now() + timeoutMs;
+
+    return new Promise((resolve) => {
+      const attempt = () => {
+        const socket = net.connect({ port, host: probeHost });
+        let settled = false;
+
+        const finish = (released) => {
+          if (settled) return;
+          settled = true;
+          socket.removeAllListeners();
+          socket.destroy();
+          if (released || Date.now() >= deadline) {
+            resolve(released);
+            return;
+          }
+          setTimeout(attempt, 150);
+        };
+
+        socket.once('connect', () => finish(false));
+        socket.once('timeout', () => finish(true));
+        socket.once('error', (error) => {
+          if (error && typeof error === 'object' && (error.code === 'ECONNREFUSED' || error.code === 'EHOSTUNREACH')) {
+            finish(true);
+            return;
+          }
+          finish(false);
+        });
+        socket.setTimeout(500);
+      };
+
+      attempt();
+    });
+  };
+
+  const startListening = ({ port, bindHost, startupTunnelRequest, onTunnelReady }) => {
     let activePort = port;
 
-    await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
       const onError = (error) => {
+        server.off('listening', onListening);
         server.off('error', onError);
         reject(error);
       };
-      server.once('error', onError);
+
       const onListening = async () => {
         server.off('error', onError);
         const addressInfo = server.address();
@@ -99,11 +136,48 @@ export const createServerStartupRuntime = (dependencies) => {
           }
         }
 
-        resolve();
+        resolve({ activePort });
       };
 
-      server.listen(port, bindHost, onListening);
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(port, bindHost);
     });
+  };
+
+  const resolveBindHost = (host) =>
+    host
+    || (typeof process.env.OPENCHAMBER_HOST === 'string' && process.env.OPENCHAMBER_HOST.trim().length > 0
+      ? process.env.OPENCHAMBER_HOST.trim()
+      : '127.0.0.1');
+
+  const startListeningAndMaybeTunnel = async ({
+    port,
+    bindHost,
+    startupTunnelRequest,
+    onTunnelReady,
+  }) => {
+    let activePort = port;
+    let cleanupAttempted = false;
+
+    while (true) {
+      try {
+        const startupResult = await startListening({ port, bindHost, startupTunnelRequest, onTunnelReady });
+        activePort = startupResult.activePort;
+        break;
+      } catch (error) {
+        const isPortInUse = error && typeof error === 'object' && error.code === 'EADDRINUSE';
+        if (!IS_WIN || cleanupAttempted || !isPortInUse || !port || port <= 0) {
+          throw error;
+        }
+
+        cleanupAttempted = true;
+        console.warn(`Port ${port} is busy on Windows; waiting briefly for release before retrying`);
+        if (!(await waitForPortRelease(port, 1500, bindHost))) {
+          throw error;
+        }
+      }
+    }
 
     return { activePort };
   };

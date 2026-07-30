@@ -9,6 +9,7 @@ import { spawn, spawnSync } from 'child_process';
 import { fileURLToPath, pathToFileURL } from 'url';
 import { isModuleCliExecution } from './cli-entry.js';
 import { cloudflareTunnelProviderCapabilities } from '../server/lib/tunnels/providers/cloudflare.js';
+import { resolveHomeDirPath, resolveOpenChamberDataDir } from '../server/lib/PathUtils.js';
 import {
   intro as clackIntro, outro as clackOutro, log as clackLog,
   box as clackBox, confirm as clackConfirm,
@@ -27,7 +28,7 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DEFAULT_PORT = 3000;
+const DEFAULT_PORT = 3001;
 const DEFAULT_TAIL_LINES = 200;
 const LOG_ROTATE_MAX_BYTES = 10 * 1024 * 1024;
 const LOG_ROTATE_KEEP = 5;
@@ -151,6 +152,22 @@ function resolveApiHost() {
   }
 
   // Strip brackets if user provided [::1]
+  if (configured.startsWith('[') && configured.endsWith(']')) {
+    return configured.slice(1, -1);
+  }
+
+  return configured;
+}
+
+function resolveServeBindHost(host) {
+  const configured = typeof host === 'string' && host.trim().length > 0
+    ? host.trim()
+    : (typeof process.env.OPENCHAMBER_HOST === 'string' ? process.env.OPENCHAMBER_HOST.trim() : '');
+
+  if (!configured) {
+    return '127.0.0.1';
+  }
+
   if (configured.startsWith('[') && configured.endsWith(']')) {
     return configured.slice(1, -1);
   }
@@ -572,8 +589,11 @@ function splitOptionToken(arg) {
 
 function parseArgs(argv = process.argv.slice(2)) {
   const args = Array.isArray(argv) ? [...argv] : [];
+  const envPortRaw = typeof process.env.OPENCHAMBER_PORT === 'string' ? process.env.OPENCHAMBER_PORT.trim() : '';
+  const envPort = /^\d+$/.test(envPortRaw) ? parseInt(envPortRaw, 10) : NaN;
+  const hasExplicitEnvPort = Number.isFinite(envPort) && envPort >= 1 && envPort <= 65535;
   const options = {
-    port: DEFAULT_PORT,
+    port: hasExplicitEnvPort ? envPort : DEFAULT_PORT,
     host: undefined,
     uiPassword: process.env.OPENCHAMBER_UI_PASSWORD || undefined,
     json: false,
@@ -598,7 +618,7 @@ function parseArgs(argv = process.argv.slice(2)) {
     dryRun: false,
     plain: false,
     quiet: false,
-    explicitPort: false,
+    explicitPort: hasExplicitEnvPort,
     explicitUiPassword: false,
     foreground: false,
   };
@@ -1120,10 +1140,7 @@ complete -c openchamber -n '__fish_seen_subcommand_from tunnel; and __fish_seen_
 }
 
 function getDataDir() {
-  if (typeof process.env.OPENCHAMBER_DATA_DIR === 'string' && process.env.OPENCHAMBER_DATA_DIR.trim().length > 0) {
-    return path.resolve(process.env.OPENCHAMBER_DATA_DIR.trim());
-  }
-  return path.join(os.homedir(), '.config', 'openchamber');
+  return resolveOpenChamberDataDir(process.env.OPENCHAMBER_DATA_DIR, resolveHomeDirPath(os.homedir()), path);
 }
 
 function getLogsDir() {
@@ -1654,22 +1671,24 @@ async function isPortAvailable(port, host) {
     return false;
   }
 
+  const bindHost = resolveServeBindHost(host);
+
   return await new Promise((resolve) => {
     const server = net.createServer();
     server.unref();
     server.on('error', () => resolve(false));
-    server.listen({ port, host }, () => {
+    server.listen({ port, host: bindHost }, () => {
       server.close(() => resolve(true));
     });
   });
 }
 
-async function resolveAvailablePort(desiredPort, explicitPort = false, onNotice) {
+async function resolveAvailablePort(desiredPort, explicitPort = false, onNotice, host) {
   const startPort = Number.isFinite(desiredPort) ? Math.trunc(desiredPort) : DEFAULT_PORT;
   if (explicitPort) {
     return startPort;
   }
-  if (await isPortAvailable(startPort)) {
+  if (await isPortAvailable(startPort, host)) {
     return startPort;
   }
 
@@ -1979,6 +1998,25 @@ async function waitForServerHealth(port, {
   if (typeof onTick === 'function') {
     onTick({ elapsedMs: timeoutMs, timeoutMs, timedOut: true });
   }
+  return false;
+}
+
+async function waitForServerStop(port, {
+  timeoutMs = 10000,
+  intervalMs = 250,
+} = {}) {
+  if (!Number.isFinite(port) || port <= 0) {
+    return true;
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await isServerHealthReady(port, Math.min(1000, intervalMs * 2)))) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+
   return false;
 }
 
@@ -2806,7 +2844,7 @@ const commands = {
       }
     };
     const explicitPort = options.explicitPort === true;
-    const targetPort = await resolveAvailablePort(options.port, explicitPort, emitNotice);
+    const targetPort = await resolveAvailablePort(options.port, explicitPort, emitNotice, options.host);
 
     if (targetPort !== 0 && !options.suppressUnsafePortWarning) {
       assertSafeBrowserPort(targetPort, { context: 'OpenChamber serve' });
@@ -3028,6 +3066,11 @@ const commands = {
       });
     });
 
+    const healthy = await waitForServerHealth(resolvedPort, {
+      timeoutMs: 15000,
+      intervalMs: 250,
+    });
+
     try {
       if (typeof child.disconnect === 'function' && child.connected) {
         child.disconnect();
@@ -3046,6 +3089,19 @@ const commands = {
         fs.renameSync(initialLogPath, resolvedLogPath);
       } catch {
       }
+    }
+
+    if (!healthy) {
+      try {
+        await stopInstanceProcess(child.pid, {
+          shutdownWaitMs: 0,
+          gracefulTimeoutMs: 1500,
+          forceTimeoutMs: 1500,
+        });
+      } catch {
+      }
+      serveSpin?.error('OpenChamber did not become healthy in time');
+      throw new Error(`OpenChamber did not become healthy on port ${resolvedPort}. Check logs at ${resolvedLogPath}.`);
     }
 
     if (!isProcessRunning(child.pid)) {
@@ -3171,6 +3227,8 @@ const commands = {
             }).catch(() => false);
           }
 
+          await waitForServerStop(options.port, { timeoutMs: requested ? 5000 : 1500, intervalMs: 250 });
+
           const stopped = await isPortAvailable(options.port);
           if (stopped) {
             unmanagedStopSpin?.stop(`Stopped unmanaged OpenChamber on port ${options.port}`);
@@ -3248,6 +3306,7 @@ const commands = {
         if (!stopped && isProcessRunning(instance.pid)) {
           throw new Error(`Timed out stopping pid ${instance.pid}`);
         }
+        await waitForServerStop(instance.port, { timeoutMs: requested ? 5000 : 1500, intervalMs: 250 });
         removePidFile(instance.pidFilePath);
         removeInstanceFile(instance.instanceFilePath);
         stopSpin?.stop(`Stopped OpenChamber on port ${instance.port}`);

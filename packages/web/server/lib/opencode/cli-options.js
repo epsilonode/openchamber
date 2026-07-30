@@ -10,6 +10,10 @@ export const parseServeCliOptions = ({
     env.OPENCHAMBER_UI_PASSWORD ||
     env.OPENCODE_UI_PASSWORD ||
     null;
+  const envPortRaw = env.OPENCHAMBER_PORT;
+  const envPort = typeof envPortRaw === 'string' && envPortRaw.trim().length > 0
+    ? parseInt(envPortRaw.trim(), 10)
+    : defaultPort;
   const envCfTunnel = env.OPENCHAMBER_TRY_CF_TUNNEL === 'true';
   const envTunnelProvider = env.OPENCHAMBER_TUNNEL_PROVIDER || undefined;
   const envTunnelMode = env.OPENCHAMBER_TUNNEL_MODE || undefined;
@@ -21,7 +25,7 @@ export const parseServeCliOptions = ({
   const envTunnelHostname = env.OPENCHAMBER_TUNNEL_HOSTNAME || undefined;
 
   const options = {
-    port: defaultPort,
+    port: Number.isFinite(envPort) ? envPort : defaultPort,
     host: undefined,
     uiPassword: envPassword,
     tryCfTunnel: envCfTunnel,

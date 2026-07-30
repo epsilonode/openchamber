@@ -11,6 +11,8 @@ const reactScanToggle = (process.env.VITE_ENABLE_REACT_SCAN ?? '').toLowerCase()
 const enableReactScan = reactScanToggle === '1' || reactScanToggle === 'true' || reactScanToggle === 'on' || reactScanToggle === 'yes';
 const reactCompilerToggle = (process.env.OPENCHAMBER_DISABLE_REACT_COMPILER ?? '').toLowerCase();
 const enableReactCompiler = !(reactCompilerToggle === '1' || reactCompilerToggle === 'true' || reactCompilerToggle === 'on' || reactCompilerToggle === 'yes');
+const configuredPort = Number.parseInt(process.env.OPENCHAMBER_PORT ?? '', 10);
+const openChamberPort = Number.isFinite(configuredPort) && configuredPort > 0 ? configuredPort : 3001;
 
 export default defineConfig({
   root: path.resolve(__dirname, '.'),
@@ -63,15 +65,15 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/auth': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        target: `http://127.0.0.1:${openChamberPort}`,
         changeOrigin: true,
       },
       '/health': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        target: `http://127.0.0.1:${openChamberPort}`,
         changeOrigin: true,
       },
       '/api': {
-        target: `http://127.0.0.1:${process.env.OPENCHAMBER_PORT || 3001}`,
+        target: `http://127.0.0.1:${openChamberPort}`,
         changeOrigin: true,
         ws: true,
       },

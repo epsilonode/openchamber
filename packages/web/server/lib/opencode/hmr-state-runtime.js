@@ -1,3 +1,5 @@
+import { resolveHomeDirPath } from '../PathUtils.js';
+
 export const createHmrStateRuntime = (dependencies) => {
   const {
     globalThisLike,
@@ -11,7 +13,7 @@ export const createHmrStateRuntime = (dependencies) => {
       globalThisLike[stateKey] = {
         openCodeProcess: null,
         openCodePort: null,
-        openCodeWorkingDirectory: os.homedir(),
+        openCodeWorkingDirectory: resolveHomeDirPath(os.homedir()),
         isShuttingDown: false,
         signalsAttached: false,
         userProvidedOpenCodePassword: undefined,

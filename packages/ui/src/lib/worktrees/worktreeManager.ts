@@ -303,7 +303,7 @@ export async function createWorktree(project: ProjectRef, args: CreateWorktreeAr
     branch: returnedBranch,
     label: returnedBranch || returnedName,
     // Phase 1 canonical fields
-    worktreeRoot: normalizePath(returnedPath),
+    worktreeRoot: normalizePath(returnedPath) ?? undefined,
     worktreeStatus: 'ready',
     headState: returnedBranch ? 'branch' : 'unborn',
     worktreeSource: 'created-for-session',

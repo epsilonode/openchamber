@@ -1,4 +1,5 @@
 import { WebSocketServer } from 'ws';
+import { canonicalPath, toNativePath } from '../PathUtils.js';
 import {
   TERMINAL_INPUT_WS_MAX_PAYLOAD_BYTES,
   TERMINAL_INPUT_WS_PATH,
@@ -396,8 +397,13 @@ export function createTerminalRuntime({
         return res.status(400).json({ error: 'cwd is required' });
       }
 
+      const resolvedCwd = toNativePath(canonicalPath(cwd));
+
       try {
-        await fs.promises.access(cwd);
+        const stats = await fs.promises.stat(resolvedCwd);
+        if (!stats.isDirectory()) {
+          return res.status(400).json({ error: 'Invalid working directory' });
+        }
       } catch {
         return res.status(400).json({ error: 'Invalid working directory' });
       }
@@ -413,7 +419,7 @@ export function createTerminalRuntime({
       const { ptyProcess, shell: resolvedShell } = createPtySession(pty, {
         cols,
         rows,
-        cwd,
+        cwd: resolvedCwd,
         env: resolvedEnv,
         shellPreference,
         pathModule: path,
@@ -424,7 +430,7 @@ export function createTerminalRuntime({
       const session = {
         ptyProcess,
         ptyBackend: pty.backend,
-        cwd,
+        cwd: resolvedCwd,
         lastActivity: Date.now(),
         clients: new Set(),
         outputReplayBuffer: createTerminalOutputReplayBuffer(),
@@ -433,7 +439,7 @@ export function createTerminalRuntime({
       terminalSessions.set(sessionId, session);
       wireTerminalSession(sessionId, session);
 
-      console.log(`Created terminal session: ${sessionId} in ${cwd} using shell ${resolvedShell} (preference=${shellPreference})`);
+      console.log(`Created terminal session: ${sessionId} in ${resolvedCwd} using shell ${resolvedShell} (preference=${shellPreference})`);
       res.json({ sessionId, cols: cols || 80, rows: rows || 24, capabilities: terminalTransportCapabilities });
     } catch (error) {
       console.error('Failed to create terminal session:', error);
@@ -598,6 +604,8 @@ export function createTerminalRuntime({
       return res.status(400).json({ error: 'cwd is required' });
     }
 
+    const resolvedCwd = toNativePath(canonicalPath(cwd));
+
     const existingSession = terminalSessions.get(sessionId);
     if (existingSession) {
       try {
@@ -609,7 +617,7 @@ export function createTerminalRuntime({
 
     try {
       try {
-        const stats = await fs.promises.stat(cwd);
+        const stats = await fs.promises.stat(resolvedCwd);
         if (!stats.isDirectory()) {
           return res.status(400).json({ error: 'Invalid working directory: not a directory' });
         }
@@ -628,7 +636,7 @@ export function createTerminalRuntime({
       const { ptyProcess, shell: resolvedShell } = createPtySession(pty, {
         cols,
         rows,
-        cwd,
+        cwd: resolvedCwd,
         env: resolvedEnv,
         shellPreference,
         pathModule: path,
@@ -639,7 +647,7 @@ export function createTerminalRuntime({
       const session = {
         ptyProcess,
         ptyBackend: pty.backend,
-        cwd,
+        cwd: resolvedCwd,
         lastActivity: Date.now(),
         clients: new Set(),
         outputReplayBuffer: createTerminalOutputReplayBuffer(),
@@ -648,7 +656,7 @@ export function createTerminalRuntime({
       terminalSessions.set(newSessionId, session);
       wireTerminalSession(newSessionId, session);
 
-      console.log(`Restarted terminal session: ${sessionId} -> ${newSessionId} in ${cwd} using shell ${resolvedShell} (preference=${shellPreference})`);
+      console.log(`Restarted terminal session: ${sessionId} -> ${newSessionId} in ${resolvedCwd} using shell ${resolvedShell} (preference=${shellPreference})`);
       res.json({ sessionId: newSessionId, cols: cols || 80, rows: rows || 24, capabilities: terminalTransportCapabilities });
     } catch (error) {
       console.error('Failed to restart terminal session:', error);

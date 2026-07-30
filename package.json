@@ -59,9 +59,9 @@
     "themes:port:opencode": "tsx scripts/port-opencode-theme.ts",
     "version:bump": "node scripts/bump-version.mjs",
     "release:prepare": "bun run build && bun run type-check && bun run lint",
-    "release:test": "./scripts/test-release-build.sh",
-    "release:test:intel": "./scripts/test-release-build.sh x86_64",
-    "release:test:arm": "./scripts/test-release-build.sh aarch64"
+    "release:test": "node ./scripts/test-release-build.mjs",
+    "release:test:intel": "node ./scripts/test-release-build.mjs x86_64",
+    "release:test:arm": "node ./scripts/test-release-build.mjs aarch64"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.0",

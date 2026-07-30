@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 
 import { spawnOnceSync } from './SpawnUtils.js';
+import { resolveHomeDirPath } from './PathUtils.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -22,7 +23,7 @@ function getOpenChamberConfigDir() {
     if (appData) return path.join(appData, 'openchamber');
   }
 
-  return path.join(os.homedir(), '.config', 'openchamber');
+  return path.join(resolveHomeDirPath(os.homedir()), '.config', 'openchamber');
 }
 
 function sanitizeInstallScope(scope) {

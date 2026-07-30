@@ -1,10 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
+import { resolveHomeDirPath, resolveOpenChamberDataDir } from '../PathUtils.js';
 
-const OPENCHAMBER_DATA_DIR = process.env.OPENCHAMBER_DATA_DIR
-  ? path.resolve(process.env.OPENCHAMBER_DATA_DIR)
-  : path.join(os.homedir(), '.config', 'openchamber');
+const OPENCHAMBER_DATA_DIR = resolveOpenChamberDataDir(
+  process.env.OPENCHAMBER_DATA_DIR,
+  resolveHomeDirPath(os.homedir()),
+  path,
+);
 
 const STORAGE_DIR = OPENCHAMBER_DATA_DIR;
 const STORAGE_FILE = path.join(STORAGE_DIR, 'github-auth.json');

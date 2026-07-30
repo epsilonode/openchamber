@@ -1,4 +1,4 @@
-import { canonicalPath, isSubpath, pathsEqual, toNativePath } from '../PathUtils.js';
+import { canonicalPath, isSubpath, pathsEqual, resolveHomeDirPath, toNativePath } from '../PathUtils.js';
 import { launchDetached, spawnOnce } from '../SpawnUtils.js';
 import { IS_MAC, IS_WIN } from '../platform.js';
 
@@ -58,6 +58,8 @@ const mergeDriveEntries = (...groups) => {
   return merged.sort((left, right) => left.name.localeCompare(right.name));
 };
 
+const resolveDefaultHomeDir = (os) => resolveHomeDirPath(os.homedir());
+
 const listMountedWindowsDrives = async ({ fsPromises, path, os, openchamberUserConfigRoot }) => {
   if (!IS_WIN) {
     return [];
@@ -90,7 +92,7 @@ const listMountedWindowsDrives = async ({ fsPromises, path, os, openchamberUserC
 };
 
 const isPathWithinRoot = (resolvedPath, rootPath, _path, os) => {
-  const resolvedRoot = rootPath || os.homedir();
+  const resolvedRoot = rootPath || resolveDefaultHomeDir(os);
   return isSubpath(resolvedPath, resolvedRoot);
 };
 
@@ -101,7 +103,7 @@ const resolveWorkspacePath = ({ targetPath, baseDirectory, path, os, normalizeDi
   }
 
   const resolved = canonicalPath(normalized);
-  const resolvedBase = canonicalPath(baseDirectory || os.homedir());
+  const resolvedBase = canonicalPath(baseDirectory || resolveDefaultHomeDir(os));
 
   if (isPathWithinRoot(resolved, resolvedBase, path, os)) {
     return { ok: true, base: resolvedBase, resolved };
@@ -121,7 +123,7 @@ const resolveWorkspacePathFromWorktrees = async ({ targetPath, baseDirectory, pa
   }
 
   const resolved = canonicalPath(normalized);
-  const resolvedBase = canonicalPath(baseDirectory || os.homedir());
+  const resolvedBase = canonicalPath(baseDirectory || resolveDefaultHomeDir(os));
 
   try {
     const { getWorktrees } = await import('../git/index.js');
@@ -287,7 +289,7 @@ export const registerFsRoutes = (app, dependencies) => {
 
   app.get('/api/fs/home', (_req, res) => {
     try {
-      const home = os.homedir();
+      const home = resolveDefaultHomeDir(os);
       if (!home || typeof home !== 'string' || home.length === 0) {
         return res.status(500).json({ error: 'Failed to resolve home directory' });
       }
@@ -790,7 +792,7 @@ export const registerFsRoutes = (app, dependencies) => {
   app.get('/api/fs/list', async (req, res) => {
     const rawPath = typeof req.query.path === 'string' && req.query.path.trim().length > 0
       ? req.query.path.trim()
-      : os.homedir();
+      : resolveDefaultHomeDir(os);
     const respectGitignore = req.query.respectGitignore === 'true';
     let resolvedPath = '';
 

@@ -165,6 +165,57 @@ export const killByPid = async (pid, options = {}) => {
   }
 };
 
+export const killByListeningPort = async (port, options = {}) => {
+  const numericPort = Number(port);
+  if (!Number.isFinite(numericPort) || numericPort <= 0) {
+    return;
+  }
+
+  const myPid = process.pid;
+  const pids = new Set();
+
+  if (IS_WIN) {
+    try {
+      const result = await spawnOnce('netstat', ['-ano', '-p', 'TCP'], { timeout: 5000 });
+      const output = typeof result.stdout === 'string' ? result.stdout : '';
+      const lines = output.split(/\r?\n/);
+      for (const line of lines) {
+        const match = line.match(/^\s*TCP\s+\S+:(\d+)\s+\S+\s+LISTENING\s+(\d+)\s*$/i);
+        if (!match) {
+          continue;
+        }
+        if (Number.parseInt(match[1], 10) !== numericPort) {
+          continue;
+        }
+        const pid = Number.parseInt(match[2], 10);
+        if (Number.isFinite(pid) && pid > 0 && pid !== myPid) {
+          pids.add(pid);
+        }
+      }
+    } catch {
+    }
+  } else {
+    try {
+      const result = await spawnOnce('lsof', ['-ti', `:${numericPort}`], { timeout: 5000 });
+      const output = typeof result.stdout === 'string' ? result.stdout : '';
+      for (const pidStr of output.split(/\s+/)) {
+        const pid = Number.parseInt(pidStr.trim(), 10);
+        if (Number.isFinite(pid) && pid > 0 && pid !== myPid) {
+          pids.add(pid);
+        }
+      }
+    } catch {
+    }
+  }
+
+  for (const pid of pids) {
+    try {
+      await killByPid(pid, options);
+    } catch {
+    }
+  }
+};
+
 const isExecutableFile = (filePath) => {
   try {
     const stats = fs.statSync(filePath);

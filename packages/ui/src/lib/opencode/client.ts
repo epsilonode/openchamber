@@ -119,6 +119,38 @@ export type DirectorySwitchResult = {
 };
 
 const normalizeFsPath = (path: string): string => normalizePath(path) ?? path.replace(/\\/g, "/");
+const buildFsRequestPathCandidates = (directoryPath: string | null | undefined): string[] => {
+  const raw = typeof directoryPath === 'string' ? directoryPath.trim() : '';
+  if (!raw) {
+    return [''];
+  }
+
+  const candidates = new Set<string>();
+  const add = (value?: string | null) => {
+    if (typeof value !== 'string') {
+      return;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return;
+    }
+    candidates.add(trimmed);
+  };
+
+  const normalized = normalizeFsPath(raw);
+  add(raw);
+  add(normalized);
+
+  const nativeFromCanonical = normalized.replace(/^\/([A-Za-z])(?=\/|$)/, (_, drive: string) => `${drive.toUpperCase()}:`);
+  add(nativeFromCanonical);
+  add(nativeFromCanonical.replace(/\//g, '\\'));
+  if (/^[A-Za-z]:$/.test(nativeFromCanonical)) {
+    add(`${nativeFromCanonical}/`);
+    add(`${nativeFromCanonical}\\`);
+  }
+
+  return Array.from(candidates);
+};
 const FS_LIST_CACHE_TTL_MS = 400;
 const FS_MOUNTED_DRIVES_CACHE_TTL_MS = 5000;
 
@@ -1430,35 +1462,41 @@ class OpencodeService {
     }
 
     try {
-      const params = new URLSearchParams();
-      if (directoryPath && directoryPath.trim().length > 0) {
-        params.set('path', directoryPath);
-      }
-      if (options?.respectGitignore) {
-        params.set('respectGitignore', 'true');
-      }
-      const query = params.toString();
-      const response = await fetch(`${this.baseUrl}/fs/list${query ? `?${query}` : ''}`);
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        const message = typeof error.error === 'string' ? error.error : 'Failed to list directory';
-        throw new Error(message);
+      let lastError: Error | null = null;
+      for (const requestPath of buildFsRequestPathCandidates(directoryPath)) {
+        const params = new URLSearchParams();
+        if (requestPath) {
+          params.set('path', requestPath);
+        }
+        if (options?.respectGitignore) {
+          params.set('respectGitignore', 'true');
+        }
+        const query = params.toString();
+        const response = await fetch(`${this.baseUrl}/fs/list${query ? `?${query}` : ''}`);
+        if (!response.ok) {
+          const error = await response.json().catch(() => ({}));
+          const message = typeof error.error === 'string' ? error.error : 'Failed to list directory';
+          lastError = new Error(message);
+          continue;
+        }
+
+        const result = await response.json();
+        if (!result || !Array.isArray(result.entries)) {
+          return [];
+        }
+
+        const entries = (result.entries as FilesystemEntry[]).map((entry) => ({
+          ...entry,
+          path: typeof entry.path === 'string' ? normalizeFsPath(entry.path) : entry.path,
+        }));
+        this.listDirectoryCache.set(cacheKey, {
+          entries,
+          expiresAt: Date.now() + FS_LIST_CACHE_TTL_MS,
+        });
+        return entries;
       }
 
-      const result = await response.json();
-      if (!result || !Array.isArray(result.entries)) {
-        return [];
-      }
-
-      const entries = (result.entries as FilesystemEntry[]).map((entry) => ({
-        ...entry,
-        path: typeof entry.path === 'string' ? normalizeFsPath(entry.path) : entry.path,
-      }));
-      this.listDirectoryCache.set(cacheKey, {
-        entries,
-        expiresAt: Date.now() + FS_LIST_CACHE_TTL_MS,
-      });
-      return entries;
+      throw lastError ?? new Error('Failed to list directory');
     } catch (error) {
       console.error('Failed to list directory contents:', error);
       throw error;
